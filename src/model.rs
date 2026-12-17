@@ -21,6 +21,8 @@ pub struct Run {
     #[serde(default)]
     pub corrections: Vec<Correction>,
     #[serde(default)]
+    pub signals: Vec<ProductionSignal>,
+    #[serde(default)]
     pub attributes: Value,
     #[serde(default)]
     pub expected: Value,
@@ -32,6 +34,21 @@ pub struct Run {
     pub authorization_violations: usize,
     #[serde(default)]
     pub canonical: bool,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct ProductionSignal {
+    pub kind: String,
+    #[serde(default)]
+    pub timestamp: String,
+    #[serde(default)]
+    pub trace_id: String,
+    #[serde(default)]
+    pub span_id: String,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub evidence: Value,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]

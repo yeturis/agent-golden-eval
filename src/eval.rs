@@ -509,6 +509,7 @@ mod tests {
             user_input: Value::Null,
             steps: vec![step()],
             corrections: Vec::new(),
+            signals: Vec::new(),
             attributes: Value::Null,
             expected: Value::Null,
             actual: Value::Null,

@@ -9,7 +9,7 @@ fn fixture_runs_pass_and_graduation_waits() {
     assert_eq!(config.strata.happy_paths, 40);
     assert_eq!(config.strata.failures_and_corrections, 40);
     assert_eq!(config.strata.edge_cases, 20);
-    assert_eq!(config.agent_id.as_deref(), Some("sales-order-rescue-agent"));
+    assert_eq!(config.agent_id.as_deref(), Some("my-agent"));
     let evaluations = evaluate_all(&runs, &config);
     assert!(evaluations[0].pass);
     assert_eq!(evaluations[0].assertions.len(), 5);

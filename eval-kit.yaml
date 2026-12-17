@@ -1,5 +1,5 @@
 kit_version: 1.0
-agent_id: sales-order-rescue-agent
+agent_id: my-agent
 window:
   rolling_days: 30
   max_golden_cases: 1000

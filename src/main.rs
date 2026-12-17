@@ -20,7 +20,9 @@ fn run() -> Result<(), String> {
     let command_args = args.collect::<Vec<_>>();
     match command.as_str() {
         "ingest" => ingest_command(&command_args),
+        "init" => init_command(&command_args),
         "serve" => serve_command(&command_args),
+        "health" => health_command(&command_args),
         "evaluate" => evaluate_command(&command_args),
         "cluster" => cluster_command(&command_args),
         "bundle" => bundle_command(&command_args),
@@ -51,11 +53,67 @@ fn ingest_command(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn init_command(args: &[String]) -> Result<(), String> {
+    let output = option(args, "--out").unwrap_or_else(|| PathBuf::from("eval-kit.yaml"));
+    let agent_id = option_string(args, "--agent-id")
+        .or_else(|| std::env::var("OTEL_SERVICE_NAME").ok())
+        .unwrap_or_else(|| "my-agent".into());
+    let service_name = option_string(args, "--service-name").unwrap_or_else(|| agent_id.clone());
+    let endpoint = option_string(args, "--endpoint")
+        .or_else(|| std::env::var("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT").ok())
+        .or_else(|| {
+            std::env::var("OTEL_EXPORTER_OTLP_ENDPOINT")
+                .ok()
+                .map(|endpoint| format!("{}/v1/traces", endpoint.trim_end_matches('/')))
+        })
+        .unwrap_or_else(|| "http://127.0.0.1:4318/v1/traces".into());
+    let store = option_string(args, "--store")
+        .or_else(|| std::env::var("AGENT_GOLDEN_EVAL_STORE").ok())
+        .unwrap_or_else(|| ".golden-store".into());
+    let result = agent_golden_eval::init::write(
+        &output,
+        &agent_golden_eval::init::InitOptions {
+            agent_id: &agent_id,
+            endpoint: &endpoint,
+            service_name: &service_name,
+            store: &store,
+        },
+    )?;
+    println!("{}", agent_golden_eval::pretty(&result)?);
+    Ok(())
+}
+
 fn serve_command(args: &[String]) -> Result<(), String> {
-    let address = option_string(args, "--addr").unwrap_or_else(|| "127.0.0.1:4318".into());
-    let store_path = option(args, "--store").unwrap_or_else(|| PathBuf::from(".golden-store"));
-    let config = load_config(option(args, "--kit").as_deref())?;
+    let address = option_string(args, "--addr")
+        .or_else(|| std::env::var("AGENT_GOLDEN_EVAL_ADDR").ok())
+        .unwrap_or_else(|| "127.0.0.1:4318".into());
+    let store_path = option(args, "--store")
+        .or_else(|| {
+            std::env::var("AGENT_GOLDEN_EVAL_STORE")
+                .ok()
+                .map(PathBuf::from)
+        })
+        .unwrap_or_else(|| PathBuf::from(".golden-store"));
+    let kit = option(args, "--kit").or_else(|| {
+        std::env::var("AGENT_GOLDEN_EVAL_KIT")
+            .ok()
+            .map(PathBuf::from)
+    });
+    let config = load_config(kit.as_deref())?;
     http::serve_with_config(&address, &store_path, &config)
+}
+
+fn health_command(args: &[String]) -> Result<(), String> {
+    let url = option_string(args, "--url")
+        .or_else(|| std::env::var("AGENT_GOLDEN_EVAL_HEALTH_URL").ok())
+        .or_else(|| {
+            std::env::var("AGENT_GOLDEN_EVAL_ADDR")
+                .ok()
+                .map(|address| format!("http://{}/health", address.trim_start_matches("http://")))
+        })
+        .unwrap_or_else(|| "http://127.0.0.1:4318/health".into());
+    println!("{}", agent_golden_eval::pretty(&http::check_health(&url)?)?);
+    Ok(())
 }
 
 fn evaluate_command(args: &[String]) -> Result<(), String> {
@@ -201,7 +259,7 @@ fn daily_command(args: &[String]) -> Result<(), String> {
     write_output(
         args,
         &agent_golden_eval::pretty(
-            &serde_json::json!({"snapshot":snapshot,"clusters":clusters,"graduation":graduation}),
+            &serde_json::json!({"snapshot":snapshot,"clusters":clusters,"graduation":graduation,"production_signals":agent_golden_eval::signals::daily_summary(&runs)}),
         )?,
     )
 }
@@ -275,8 +333,10 @@ fn print_help() {
         "agent-golden-eval
 
 Commands:
+  init [--agent-id NAME] [--service-name NAME] [--endpoint URL] [--store DIR] [--out FILE]
   ingest --input FILE [--store DIR] [--kit FILE]
   serve [--addr HOST:PORT] [--store DIR] [--kit FILE]
+  health [--url http://HOST:PORT/health]
   evaluate [--store DIR] [--kit FILE] [--judge-command FILE] [--out FILE]
   cluster [--store DIR] [--kit FILE] [--min-volume 15] [--drop-bps 300]
   bundle [--store DIR] [--kit FILE] [--out FILE]

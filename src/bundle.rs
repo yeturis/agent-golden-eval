@@ -236,6 +236,7 @@ mod tests {
                 user_input: serde_json::Value::Null,
                 steps: Vec::new(),
                 corrections: Vec::new(),
+                signals: Vec::new(),
                 attributes: serde_json::Value::Null,
                 expected: serde_json::Value::Null,
                 actual: serde_json::Value::Null,

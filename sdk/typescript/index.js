@@ -19,6 +19,22 @@ class GoldenEval {
     return JSON.parse(this.run(...args));
   }
 
+  init(agentId, options = {}) {
+    const args = [
+      "init",
+      "--agent-id", agentId,
+      "--out", options.output ?? "eval-kit.yaml",
+      "--store", options.store ?? ".golden-store",
+    ];
+    if (options.endpoint !== undefined) args.push("--endpoint", options.endpoint);
+    if (options.serviceName !== undefined) args.push("--service-name", options.serviceName);
+    return JSON.parse(this.run(...args));
+  }
+
+  health(url = "http://127.0.0.1:4318/health") {
+    return JSON.parse(this.run("health", "--url", url));
+  }
+
   ingest(input, store) {
     return this.run("ingest", "--input", input, "--store", store);
   }

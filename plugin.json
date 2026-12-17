@@ -1,0 +1,54 @@
+{
+  "name": "agent-golden-eval",
+  "version": "0.1.0",
+  "display_name": "Agent Golden Eval",
+  "description": "Local OTLP production-signal collection, deterministic evaluation, and daily summaries for any agent.",
+  "objective": "Turn redacted agent traces and production feedback into a rolling, reproducible golden-evaluation set without hosted calls.",
+  "when_to_use": [
+    "An agent emits standard OpenTelemetry traces and needs a local evaluation collector.",
+    "An agent framework needs retry, edit, reprompt, negative feedback, HITL rejection, abort, error, or step-limit signals normalized into a common record.",
+    "A team needs an offline daily evaluation and drift summary."
+  ],
+  "required_inputs": [
+    "OTLP JSON at POST /v1/traces, or native Run JSON for file ingestion.",
+    "A service or agent identity from OTEL_SERVICE_NAME or --agent-id.",
+    "A local store path and, for evaluations, an eval-kit YAML or JSON file."
+  ],
+  "outputs": [
+    "Redacted production signal records grouped by trace.",
+    "Rolling evaluation, cluster, bundle, graduation, DAG, snapshot, and daily summary JSON.",
+    "Collector health status from GET /health."
+  ],
+  "failure_behavior": {
+    "invalid_input": "Reject the OTLP payload with HTTP 400 and do not append a run.",
+    "duplicate_trace": "Return HTTP 202 with accepted 0; preserve the existing trace.",
+    "redaction": "Redact known sensitive keys and inline identifiers before storage; unknown data classification remains the caller's responsibility.",
+    "configuration": "Exit nonzero for invalid or missing configuration and never overwrite an existing init output.",
+    "health": "The health command exits nonzero when the local collector is unreachable or does not return HTTP 200.",
+    "persistence": "Keep the Rust binary local; do not fall back to hosted evaluation or network judges."
+  },
+  "commands": {
+    "init": "agent-golden-eval init --agent-id <name> [--service-name <name>] [--endpoint <traces-url>] [--store <dir>] [--out <file>]",
+    "serve": "agent-golden-eval serve [--addr <host:port>] [--store <dir>] [--kit <file>]",
+    "health": "agent-golden-eval health [--url http://<host:port>/health]",
+    "ingest": "agent-golden-eval ingest --input <file> [--store <dir>] [--kit <file>]",
+    "evaluate": "agent-golden-eval evaluate [--store <dir>] [--kit <file>]",
+    "daily": "agent-golden-eval daily [--store <dir>] [--kit <file>]"
+  },
+  "config": {
+    "kit": "eval-kit.yaml",
+    "store": ".golden-store",
+    "listen": "127.0.0.1:4318",
+    "traces_path": "/v1/traces",
+    "health_path": "/health"
+  },
+  "env": {
+    "OTEL_EXPORTER_OTLP_ENDPOINT": "Base OTLP endpoint; the init command appends /v1/traces.",
+    "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "Complete traces endpoint; takes precedence over OTEL_EXPORTER_OTLP_ENDPOINT.",
+    "OTEL_SERVICE_NAME": "Agent service name used by generated configuration.",
+    "AGENT_GOLDEN_EVAL_ADDR": "Collector listen address or host:port for the default health URL.",
+    "AGENT_GOLDEN_EVAL_STORE": "Local run store path.",
+    "AGENT_GOLDEN_EVAL_KIT": "Eval-kit YAML or JSON path.",
+    "AGENT_GOLDEN_EVAL_HEALTH_URL": "Complete collector health URL."
+  }
+}

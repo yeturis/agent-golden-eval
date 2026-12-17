@@ -29,6 +29,25 @@ class GoldenEval:
             args.extend(["--judge-command", str(judge_command)])
         return json.loads(self._run(*args))
 
+    def init(
+        self,
+        agent_id: str,
+        output: str | Path = "eval-kit.yaml",
+        *,
+        endpoint: str | None = None,
+        service_name: str | None = None,
+        store: str | Path = ".golden-store",
+    ) -> dict[str, Any]:
+        args = ["init", "--agent-id", agent_id, "--out", str(output), "--store", str(store)]
+        if endpoint is not None:
+            args.extend(["--endpoint", endpoint])
+        if service_name is not None:
+            args.extend(["--service-name", service_name])
+        return json.loads(self._run(*args))
+
+    def health(self, url: str = "http://127.0.0.1:4318/health") -> dict[str, Any]:
+        return json.loads(self._run("health", "--url", url))
+
     def ingest(self, input_file: str | Path, store: str | Path) -> str:
         return self._run("ingest", "--input", str(input_file), "--store", str(store))
 

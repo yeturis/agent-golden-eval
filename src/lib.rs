@@ -3,8 +3,10 @@ pub mod cluster;
 pub mod eval;
 pub mod http;
 pub mod ingest;
+pub mod init;
 pub mod model;
 pub mod redact;
+pub mod signals;
 pub mod store;
 
 use model::{Config, Evaluation, Run};
@@ -129,6 +131,8 @@ fn config_from_object(object: &Map<String, Value>) -> Result<Config, String> {
                 "format",
                 "redaction",
                 "pii_redaction",
+                "traces_endpoint",
+                "service_name",
                 "implicit_failure_retry_seconds",
             ],
             "ingestion",
@@ -713,6 +717,7 @@ pub fn benchmark_case(index: usize) -> Run {
             ..Step::default()
         }],
         corrections: Vec::new(),
+        signals: Vec::new(),
         attributes: Value::Null,
         expected: Value::Null,
         actual: Value::Null,

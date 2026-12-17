@@ -1,15 +1,73 @@
-# Agent golden eval
+# Agent Golden Eval
 
-`agent-golden-eval` is a standalone, local-first evaluator for living 30-day
-agent evaluation sets. The Rust binary owns ingestion, redaction, storage,
-evaluation, clustering, graduation, and exports. Python and TypeScript SDKs
-call that binary; they do not reimplement evaluation.
+`agent-golden-eval` is a local OpenTelemetry collector and rolling evaluator for
+any agent using the Rust, Python, or TypeScript framework wrapper. The Rust core
+owns ingestion, redaction, storage, evaluation, clustering, graduation, and
+exports. It does not make hosted calls.
 
 ## Build
 
 ```powershell
 cargo build --release
 ```
+
+## Plug-and-play setup
+
+Generate a generic kit:
+
+```powershell
+target\release\agent-golden-eval init --agent-id my-agent
+```
+
+`init` reads `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, then
+`OTEL_EXPORTER_OTLP_ENDPOINT`, and `OTEL_SERVICE_NAME` when the equivalent CLI
+options are absent. It appends `/v1/traces` to the base endpoint. It refuses to
+overwrite an existing output.
+
+Start the local collector:
+
+```powershell
+$env:AGENT_GOLDEN_EVAL_STORE = ".golden-store"
+$env:AGENT_GOLDEN_EVAL_KIT = "eval-kit.yaml"
+$env:AGENT_GOLDEN_EVAL_ADDR = "127.0.0.1:4318"
+target\release\agent-golden-eval serve
+target\release\agent-golden-eval health
+```
+
+The collector accepts OTLP JSON at `POST /v1/traces` and reports collector
+health at `GET /health`.
+
+Point any OpenTelemetry-instrumented agent at it:
+
+```powershell
+$env:OTEL_SERVICE_NAME = "my-agent"
+$env:OTEL_EXPORTER_OTLP_PROTOCOL = "http/json"
+$env:OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:4318"
+# Or use a complete endpoint:
+$env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT = "http://127.0.0.1:4318/v1/traces"
+```
+
+Use the traces-specific variable when the exporter must send other OTLP
+signals elsewhere. The Rust collector only implements OTLP JSON traces and does
+not require an OTLP SDK or agent framework from this repository. For an agent
+written in another language, use its standard OpenTelemetry SDK and OTLP/HTTP
+JSON exporter with the variables above.
+
+Python agent example using that environment:
+
+```python
+from opentelemetry import trace
+
+tracer = trace.get_tracer("my-agent")
+with tracer.start_as_current_span("agent.turn") as span:
+    span.set_attribute("gen_ai.agent.intent", "answer-question")
+    span.add_event("gen_ai.user.message")
+```
+
+Configure the agent's normal OpenTelemetry `TracerProvider` exporter from
+`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`. Agent Kit can discover the command,
+configuration, required inputs, outputs, and failure behavior in
+[`plugin.json`](plugin.json).
 
 ## Use
 
@@ -24,15 +82,37 @@ target\release\agent-golden-eval graduate --store .golden-store --kit eval-kit.y
 target\release\agent-golden-eval benchmark --cases 500
 ```
 
-The file collector accepts native `Run` JSON, an array of runs, or an OTLP
-`resourceSpans` JSON export. The HTTP collector accepts OTLP JSON at
-`POST /v1/traces`:
-
-```powershell
-target\release\agent-golden-eval serve --addr 127.0.0.1:4318 --store .golden-store
-```
-
 Run `agent-golden-eval --help` for every command.
+
+`serve` can read its address, store, and kit from `AGENT_GOLDEN_EVAL_ADDR`,
+`AGENT_GOLDEN_EVAL_STORE`, and `AGENT_GOLDEN_EVAL_KIT`. CLI flags take
+precedence. `health` uses `AGENT_GOLDEN_EVAL_HEALTH_URL` or the configured
+collector address.
+
+The file collector accepts native `Run` JSON, an array of runs, or an OTLP
+`resourceSpans` JSON export.
+
+## Production signals
+
+OTLP span attributes and events are normalized into explicit
+`production_signals` records. Each record has `kind`, `timestamp`, `trace_id`,
+`span_id`, `source`, and redacted `evidence`. Supported kinds are:
+
+- `thumbs_down`: negative feedback or thumbs-down values.
+- `edit`: edited or corrected agent output.
+- `reprompt`: consecutive user prompt events within 60 seconds in the trace.
+- `hitl_rejection`: rejected human approval.
+- `retry`: a positive retry count or retry event.
+- `error`, `aborted`, and `step_limit`: explicit or span-status failures.
+
+Use semantic attributes such as `feedback.value`,
+`response.edited`, `hitl.approval`, `retry.count`, `execution.step_limit`, or
+events named `user.message`, `user.reprompt`, `response.edited`, and
+`approval.rejected`. The parser also checks common attribute and event-name
+variants. Sensitive keys and inline identifiers are redacted before persistence.
+The parser does not treat redaction as complete data classification.
+
+`daily` includes counts by signal type under `production_signals`.
 
 ## Evaluation
 
@@ -98,6 +178,8 @@ Python:
 ```python
 from agent_golden_eval import GoldenEval
 result = GoldenEval(r"target\release\agent-golden-eval").evaluate(".golden-store")
+GoldenEval().init("my-agent")
+health = GoldenEval().health()
 ```
 
 TypeScript:
@@ -106,6 +188,8 @@ TypeScript:
 import { GoldenEval } from "./sdk/typescript";
 const result = new GoldenEval("target/release/agent-golden-eval")
   .evaluate(".golden-store");
+new GoldenEval().init("my-agent");
+const health = new GoldenEval().health();
 ```
 
 Set the executable path to an installed binary on `PATH`, the default, or a
@@ -119,4 +203,5 @@ cargo test --offline
 cargo clippy --offline --all-targets -- -D warnings
 python -m py_compile sdk\python\agent_golden_eval\__init__.py
 node --check sdk\typescript\index.js
+python -m json.tool plugin.json
 ```
