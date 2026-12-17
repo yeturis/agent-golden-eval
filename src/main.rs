@@ -18,6 +18,11 @@ fn run() -> Result<(), String> {
     let mut args = env::args().skip(1);
     let command = args.next().unwrap_or_else(|| "help".into());
     let command_args = args.collect::<Vec<_>>();
+    if command_args.len() == 1 && matches!(command_args[0].as_str(), "--help" | "-h") {
+        print_help();
+        return Ok(());
+    }
+    validate_command_args(&command, &command_args)?;
     match command.as_str() {
         "ingest" => ingest_command(&command_args),
         "init" => init_command(&command_args),
@@ -38,6 +43,48 @@ fn run() -> Result<(), String> {
         }
         _ => Err(format!("unknown command {command:?}; use --help")),
     }
+}
+
+fn validate_command_args(command: &str, args: &[String]) -> Result<(), String> {
+    let allowed: &[&str] = match command {
+        "ingest" => &["--input", "--store", "--kit"],
+        "init" => &[
+            "--agent-id",
+            "--service-name",
+            "--endpoint",
+            "--store",
+            "--out",
+        ],
+        "serve" => &["--addr", "--store", "--kit"],
+        "health" => &["--url"],
+        "evaluate" => &["--store", "--kit", "--judge-command", "--out"],
+        "cluster" => &["--store", "--kit", "--min-volume", "--drop-bps", "--out"],
+        "bundle" | "graduate" | "daily" | "export-dag" => &["--store", "--kit", "--out"],
+        "purge" => &["--store", "--before-days"],
+        "snapshot" => &["--store", "--kit"],
+        "benchmark" => &["--cases"],
+        "help" | "--help" | "-h" => &[],
+        _ => return Ok(()),
+    };
+    let mut index = 0;
+    let mut seen = std::collections::BTreeSet::new();
+    while index < args.len() {
+        let flag = args[index].as_str();
+        if !allowed.contains(&flag) {
+            return Err(format!("unknown argument {flag:?} for command {command:?}"));
+        }
+        if !seen.insert(flag) {
+            return Err(format!("argument {flag:?} specified more than once"));
+        }
+        let value = args
+            .get(index + 1)
+            .ok_or_else(|| format!("missing value for argument {flag}"))?;
+        if value.starts_with("--") {
+            return Err(format!("missing value for argument {flag}"));
+        }
+        index += 2;
+    }
+    Ok(())
 }
 
 fn ingest_command(args: &[String]) -> Result<(), String> {
@@ -178,8 +225,15 @@ fn evaluate_with_daily_budget(
         / 86_400;
     let lock = store.join(format!("tier2-{day}.lock"));
     fs::create_dir(&lock).map_err(|error| format!("tier-2 budget lock unavailable: {error}"))?;
+    struct BudgetLock(std::path::PathBuf);
+    impl Drop for BudgetLock {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir(&self.0);
+        }
+    }
+    let _lock = BudgetLock(lock);
     let path = store.join(format!("tier2-{day}.json"));
-    let result = (|| {
+    (|| {
         let used: usize = if path.exists() {
             serde_json::from_str(&fs::read_to_string(&path).map_err(|error| error.to_string())?)
                 .map_err(|error| error.to_string())?
@@ -199,9 +253,7 @@ fn evaluate_with_daily_budget(
         )
         .map_err(|error| error.to_string())?;
         Ok(evaluations)
-    })();
-    fs::remove_dir(&lock).map_err(|error| error.to_string())?;
-    result
+    })()
 }
 
 fn bundle_command(args: &[String]) -> Result<(), String> {
@@ -235,7 +287,8 @@ fn purge_command(args: &[String]) -> Result<(), String> {
 
 fn snapshot_command(args: &[String]) -> Result<(), String> {
     let store_path = option(args, "--store").unwrap_or_else(|| PathBuf::from(".golden-store"));
-    store::purge(&store_path, 30)?;
+    let config = load_config(option(args, "--kit").as_deref())?;
+    store::purge(&store_path, config.retention_days)?;
     let path = store::snapshot(&store_path)?;
     println!("{}", path.display());
     Ok(())
@@ -369,5 +422,19 @@ mod tests {
         let second = evaluate_with_daily_budget(&path, &[run], &config, None).unwrap();
         assert!(!second[0].tier2_used);
         let _ = fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn cli_validation_rejects_unknown_missing_and_duplicate_options() {
+        let strings = |values: &[&str]| {
+            values
+                .iter()
+                .map(|value| (*value).to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert!(validate_command_args("evaluate", &strings(&["--unknown", "x"])).is_err());
+        assert!(validate_command_args("health", &strings(&["--url"])).is_err());
+        assert!(validate_command_args("health", &strings(&["--url", "a", "--url", "b"])).is_err());
+        assert!(validate_command_args("health", &strings(&["--url", "a"])).is_ok());
     }
 }

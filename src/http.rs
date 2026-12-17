@@ -3,8 +3,11 @@ use crate::model::Config;
 use crate::store;
 use serde_json::json;
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{TcpListener, TcpStream, ToSocketAddrs};
 use std::path::Path;
+use std::time::Duration;
+
+const MAX_REQUEST_BYTES: usize = 16 * 1024 * 1024;
 
 pub fn serve(address: &str, store_path: &Path) -> Result<(), String> {
     serve_with_config(address, store_path, &Config::default())
@@ -41,12 +44,27 @@ pub fn check_health(url: &str) -> Result<serde_json::Value, String> {
         Some((authority, path)) => (authority.to_string(), format!("/{path}")),
         None => (url.to_string(), "/health".into()),
     };
-    let address = if authority.contains(':') {
+    let bracketed_port = authority
+        .strip_prefix('[')
+        .and_then(|value| value.split_once("]:"))
+        .is_some();
+    let has_port = bracketed_port || authority.bytes().filter(|byte| *byte == b':').count() == 1;
+    let address = if has_port {
         authority.to_string()
     } else {
         format!("{authority}:80")
     };
-    let mut stream = TcpStream::connect(address).map_err(|error| error.to_string())?;
+    let resolved = address
+        .to_socket_addrs()
+        .map_err(|error| error.to_string())?
+        .next()
+        .ok_or_else(|| format!("health URL host has no address: {authority}"))?;
+    let mut stream = TcpStream::connect_timeout(&resolved, Duration::from_secs(10))
+        .map_err(|e| e.to_string())?;
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .and_then(|_| stream.set_write_timeout(Some(Duration::from_secs(10))))
+        .map_err(|error| error.to_string())?;
     let request = format!("GET {path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n");
     stream
         .write_all(request.as_bytes())
@@ -85,27 +103,45 @@ fn handle(mut stream: TcpStream, store_path: &Path, config: &Config) -> Result<(
         request.extend_from_slice(&buffer[..read]);
         if let Some(header_end) = find_header_end(&request) {
             let length = content_length(&request[..header_end])?;
+            if length > MAX_REQUEST_BYTES {
+                return Err("request body exceeds 16 MiB limit".into());
+            }
             if request.len() >= header_end + 4 + length {
                 break;
             }
         }
+        if request.len() > MAX_REQUEST_BYTES + 64 * 1024 {
+            return Err("request headers exceed size limit".into());
+        }
     }
     let header_end = find_header_end(&request).ok_or("incomplete HTTP request")?;
     let headers = &request[..header_end];
-    let body = &request[header_end + 4..];
+    let body_start = header_end + 4;
+    let body_length = content_length(headers)?;
+    let body_end = body_start
+        .checked_add(body_length)
+        .ok_or("invalid Content-Length")?;
+    if body_end > request.len() {
+        return Err("incomplete HTTP body".into());
+    }
+    let body = &request[body_start..body_end];
     let first_line = std::str::from_utf8(headers)
         .map_err(|error| error.to_string())?
         .lines()
         .next()
         .unwrap_or_default();
-    if first_line.starts_with("GET /health ") || first_line.starts_with("GET /healthz ") {
+    let mut request_line = first_line.split_whitespace();
+    let method = request_line.next().unwrap_or_default();
+    let target = request_line.next().unwrap_or_default();
+    let path = target.split_once('?').map_or(target, |(path, _)| path);
+    if method == "GET" && matches!(path, "/health" | "/healthz") {
         return respond(
             &mut stream,
             200,
             json!({"status":"ok","collector":"agent-golden-eval"}),
         );
     }
-    if !first_line.starts_with("POST /v1/traces ") {
+    if method != "POST" || path != "/v1/traces" {
         return respond_with_reason(&mut stream, 404, "Not Found", json!({"error":"not found"}));
     }
     match ingest::parse_input(body) {

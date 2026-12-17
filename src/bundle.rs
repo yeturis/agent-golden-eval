@@ -167,7 +167,6 @@ fn graduation_at(
             && count >= config.graduation.minimum_runs
             && pass_rate >= config.graduation.minimum_pass_rate
             && canonical_rate >= config.graduation.minimum_canonical_path_rate
-            && unauthorized == 0
             && unauthorized <= config.graduation.allowed_unauthorized_violations;
         clusters.push(serde_json::json!({"intent":intent,"ready":ready,"runs":count,"days":days.len(),"pass_rate":pass_rate,"canonical_path_rate":canonical_rate,"unauthorized_violations":unauthorized}));
     }
@@ -181,32 +180,7 @@ fn graduation_at(
 }
 
 fn timestamp_day(timestamp: &str) -> Option<u64> {
-    if let Ok(value) = timestamp.parse::<u64>() {
-        return Some(if value > 100_000_000_000 {
-            value / 1_000_000_000 / 86_400
-        } else {
-            value / 86_400
-        });
-    }
-    let date = timestamp.split('T').next()?;
-    let parts: Vec<_> = date.split('-').collect();
-    if parts.len() != 3 {
-        return None;
-    }
-    let year = parts[0].parse::<i64>().ok()?;
-    let month = parts[1].parse::<u32>().ok()?;
-    let day = parts[2].parse::<u32>().ok()?;
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-        return None;
-    }
-    let leap = |year: i64| year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let days_before_year: u64 = (1970..year)
-        .map(|year| if leap(year) { 366 } else { 365 })
-        .sum();
-    let month_days = [31u64, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-    let days_before_month: u64 = month_days.iter().take((month - 1) as usize).sum();
-    let leap_day = if leap(year) && month > 2 { 1 } else { 0 };
-    Some(days_before_year + days_before_month + leap_day + u64::from(day - 1))
+    crate::store::run_unix_seconds(timestamp).map(|seconds| seconds / 86_400)
 }
 
 #[cfg(test)]
@@ -263,5 +237,54 @@ mod tests {
             graduation_at(&runs[..29], &evaluations[..29], &config, 29)["ready"],
             false
         );
+    }
+
+    #[test]
+    fn graduation_honors_allowed_unauthorized_violation_budget() {
+        let mut config = Config::default();
+        config.graduation.minimum_runs = 1;
+        config.graduation.allowed_unauthorized_violations = 1;
+        let mut runs = Vec::new();
+        let mut evaluations = Vec::new();
+        for day in 0..30 {
+            let run = Run {
+                id: format!("run-{day}"),
+                timestamp: (day * 86_400).to_string(),
+                kind: "invoice".into(),
+                status: "ok".into(),
+                intent: None,
+                edge: false,
+                user_input: serde_json::Value::Null,
+                steps: Vec::new(),
+                corrections: Vec::new(),
+                signals: Vec::new(),
+                attributes: serde_json::Value::Null,
+                expected: serde_json::Value::Null,
+                actual: serde_json::Value::Null,
+                metrics: RunMetrics::default(),
+                authorization_violations: usize::from(day == 29),
+                canonical: true,
+            };
+            evaluations.push(Evaluation {
+                run_id: run.id.clone(),
+                pass: true,
+                assertions: Vec::<AssertionResult>::new(),
+                failures: Vec::new(),
+                cluster: "known".into(),
+                tier2_used: false,
+                tier2_result: None,
+            });
+            runs.push(run);
+        }
+        assert_eq!(
+            graduation_at(&runs, &evaluations, &config, 29)["ready"],
+            true
+        );
+    }
+
+    #[test]
+    fn graduation_uses_common_timestamp_unit_parsing() {
+        assert_eq!(timestamp_day("1700000000123"), Some(19_675));
+        assert_eq!(timestamp_day("1700000000123456789"), Some(19_675));
     }
 }

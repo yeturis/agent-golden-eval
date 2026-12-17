@@ -218,6 +218,7 @@ fn schema_grounding(run: &Run) -> AssertionResult {
 fn schema_matches(schema: &Value, value: &Value) -> bool {
     match schema {
         Value::Null => true,
+        Value::Bool(required) => *required,
         Value::String(kind) => match kind.as_str() {
             "string" => value.is_string(),
             "number" => value.is_number(),
@@ -228,7 +229,19 @@ fn schema_matches(schema: &Value, value: &Value) -> bool {
             _ => true,
         },
         Value::Object(object)
-            if object.contains_key("type") || object.contains_key("properties") =>
+            if [
+                "type",
+                "properties",
+                "required",
+                "additionalProperties",
+                "items",
+                "enum",
+                "allOf",
+                "anyOf",
+                "oneOf",
+            ]
+            .iter()
+            .any(|key| object.contains_key(*key)) =>
         {
             let kind = object.get("type").and_then(Value::as_str);
             if kind.is_some_and(|kind| {
@@ -252,6 +265,25 @@ fn schema_matches(schema: &Value, value: &Value) -> bool {
                 if !options.contains(value) {
                     return false;
                 }
+            }
+            if let Some(options) = object.get("allOf").and_then(Value::as_array)
+                && !options.iter().all(|option| schema_matches(option, value))
+            {
+                return false;
+            }
+            if let Some(options) = object.get("anyOf").and_then(Value::as_array)
+                && !options.iter().any(|option| schema_matches(option, value))
+            {
+                return false;
+            }
+            if let Some(options) = object.get("oneOf").and_then(Value::as_array)
+                && options
+                    .iter()
+                    .filter(|option| schema_matches(option, value))
+                    .count()
+                    != 1
+            {
+                return false;
             }
             if let (Some(properties), Some(actual)) = (
                 object.get("properties").and_then(Value::as_object),
@@ -336,7 +368,7 @@ fn numeric_entailment(run: &Run) -> AssertionResult {
             let Some(actual) = numeric_value(&step.output) else {
                 return Some(format!("{} numeric output is missing", step.name));
             };
-            let tolerance = step.numeric_tolerance.unwrap_or(1e-9);
+            let tolerance = step.numeric_tolerance.unwrap_or(1e-9).abs();
             ((actual - expected).abs() > tolerance).then(|| {
                 format!(
                     "{} numeric value {actual} differs from {expected} by more than {tolerance}",
@@ -427,17 +459,25 @@ fn operational_limits(run: &Run, config: &Config) -> AssertionResult {
         ));
     }
     let cost = run.steps.iter().map(|step| step.cost).sum::<f64>();
-    if run.metrics.cost_limit > 0.0 && cost > run.metrics.cost_limit {
+    if cost.is_infinite() || cost.is_nan() {
+        failures.push("total cost is not finite".into());
+    } else if run.metrics.cost_limit > 0.0 && cost > run.metrics.cost_limit {
         failures.push(format!("cost {cost} exceeds {}", run.metrics.cost_limit));
     }
-    let latency = run.steps.iter().map(|step| step.latency_ms).sum::<u64>();
+    let latency = run
+        .steps
+        .iter()
+        .fold(0u64, |total, step| total.saturating_add(step.latency_ms));
     if run.metrics.latency_limit_ms > 0 && latency > run.metrics.latency_limit_ms {
         failures.push(format!(
             "latency {latency}ms exceeds {}ms",
             run.metrics.latency_limit_ms
         ));
     }
-    let tokens = run.steps.iter().map(|step| step.tokens).sum::<u64>();
+    let tokens = run
+        .steps
+        .iter()
+        .fold(0u64, |total, step| total.saturating_add(step.tokens));
     if run.metrics.token_limit > 0 && tokens > run.metrics.token_limit {
         failures.push(format!(
             "tokens {tokens} exceeds {}",
@@ -567,6 +607,22 @@ mod tests {
     }
 
     #[test]
+    fn supports_common_json_schema_composition_and_enums() {
+        assert!(schema_matches(&json!({"enum":["a","b"]}), &json!("a")));
+        assert!(!schema_matches(&json!({"enum":["a","b"]}), &json!("c")));
+        assert!(schema_matches(
+            &json!({"oneOf":[{"type":"string"},{"type":"number"}]}),
+            &json!(4)
+        ));
+        assert!(schema_matches(
+            &json!({"allOf":[{"type":"number"}]}),
+            &json!(4)
+        ));
+        assert!(schema_matches(&json!(true), &json!("anything")));
+        assert!(!schema_matches(&json!(false), &json!("anything")));
+    }
+
+    #[test]
     fn tier_two_judge_is_only_called_for_selected_runs() {
         struct Judge;
         impl Tier2Judge for Judge {
@@ -587,5 +643,25 @@ mod tests {
         let evaluation = evaluate(&run, &Config::default(), &[], &mut 0);
         assert!(!evaluation.assertions[3].pass);
         assert!(evaluation.assertions[3].details.contains("missing"));
+    }
+
+    #[test]
+    fn operational_totals_do_not_overflow_and_tolerance_is_non_negative() {
+        let mut run = run();
+        run.steps[0].latency_ms = u64::MAX;
+        run.steps.push(Step {
+            name: "second".into(),
+            latency_ms: 1,
+            principal: "user".into(),
+            expected_principals: vec!["user".into()],
+            ..Step::default()
+        });
+        let evaluation = evaluate(&run, &Config::default(), &[], &mut 0);
+        assert!(!evaluation.assertions[4].details.contains("panicked"));
+
+        run.steps.truncate(1);
+        run.steps[0].numeric_tolerance = Some(-1.0);
+        run.steps[0].output = json!(5.0);
+        assert!(!evaluate(&run, &Config::default(), &[], &mut 0).assertions[3].pass);
     }
 }

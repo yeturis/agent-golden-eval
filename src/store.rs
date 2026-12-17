@@ -69,16 +69,19 @@ pub fn purge(store: &Path, days: u64) -> Result<usize, String> {
 
 pub fn run_unix_seconds(timestamp: &str) -> Option<u64> {
     if let Ok(number) = timestamp.parse::<u128>() {
-        return Some(if number > 100_000_000_000 {
-            (number / 1_000_000_000) as u64
-        } else {
-            number as u64
-        });
+        let seconds = match number {
+            100_000_000_000_000_000.. => number / 1_000_000_000,
+            100_000_000_000_000.. => number / 1_000_000,
+            100_000_000_000.. => number / 1_000,
+            _ => number,
+        };
+        return u64::try_from(seconds).ok();
     }
+    let timestamp = timestamp.strip_suffix('Z').unwrap_or(timestamp);
     let (date, time) = timestamp.split_once('T')?;
     let date = date.split('-').collect::<Vec<_>>();
-    let time = time.trim_end_matches('Z').split(':').collect::<Vec<_>>();
-    if date.len() != 3 || time.len() < 3 {
+    let time = time.split(':').collect::<Vec<_>>();
+    if date.len() != 3 || time.len() != 3 {
         return None;
     }
     let year = date[0].parse::<i64>().ok()?;
@@ -86,10 +89,28 @@ pub fn run_unix_seconds(timestamp: &str) -> Option<u64> {
     let day = date[2].parse::<u32>().ok()?;
     let hour = time[0].parse::<u64>().ok()?;
     let minute = time[1].parse::<u64>().ok()?;
-    let second = time[2].get(..2)?.parse::<u64>().ok()?;
-    let days_before_year = (0..year.saturating_sub(1970))
-        .map(days_in_year)
-        .sum::<u64>();
+    let (second, fraction) = time[2]
+        .split_once('.')
+        .map_or((time[2], None), |(seconds, fraction)| {
+            (seconds, Some(fraction))
+        });
+    if fraction
+        .is_some_and(|value| value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()))
+    {
+        return None;
+    }
+    let second = second.parse::<u64>().ok()?;
+    if year < 1970
+        || !(1..=12).contains(&month)
+        || day == 0
+        || u64::from(day) > days_in_month(month, is_leap_year(year))
+        || hour > 23
+        || minute > 59
+        || second > 59
+    {
+        return None;
+    }
+    let days_before_year = (1970..year).map(days_in_year).sum::<u64>();
     let leap = is_leap_year(year);
     let days_before_month = (1..month)
         .map(|month| days_in_month(month, leap))
@@ -189,8 +210,16 @@ pub fn enforce_cap(store: &Path, config: &Config) -> Result<usize, String> {
         let Some(run) = remaining.next() else { break };
         selected.push((run, Class::HappyPath));
     }
-    selected.reverse();
-    rewrite(store, selected.into_iter().map(|(run, _)| run).collect())?;
+    let selected_ids = selected
+        .iter()
+        .map(|(run, _)| run.id.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    let retained = runs
+        .iter()
+        .filter(|run| selected_ids.contains(run.id.as_str()))
+        .cloned()
+        .collect();
+    rewrite(store, retained)?;
     Ok(config.cap)
 }
 
@@ -362,5 +391,20 @@ mod tests {
             2
         );
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn parses_common_unix_timestamp_units_and_validates_dates() {
+        assert_eq!(run_unix_seconds("1700000000"), Some(1_700_000_000));
+        assert_eq!(run_unix_seconds("1700000000123"), Some(1_700_000_000));
+        assert_eq!(run_unix_seconds("1700000000123456"), Some(1_700_000_000));
+        assert_eq!(run_unix_seconds("1700000000123456789"), Some(1_700_000_000));
+        assert_eq!(
+            run_unix_seconds("2024-02-29T23:59:59.123Z"),
+            Some(1_709_251_199)
+        );
+        assert_eq!(run_unix_seconds("2023-02-29T00:00:00Z"), None);
+        assert_eq!(run_unix_seconds("1969-12-31T23:59:59Z"), None);
+        assert_eq!(run_unix_seconds("2024-01-01T24:00:00Z"), None);
     }
 }

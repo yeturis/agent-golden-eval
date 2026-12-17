@@ -163,20 +163,21 @@ fn config_from_object(object: &Map<String, Value>) -> Result<Config, String> {
                 let id = item
                     .as_str()
                     .or_else(|| item.get("id").and_then(Value::as_str));
-                if id.is_some_and(|id| {
-                    !matches!(
-                        id,
-                        "A1" | "A2"
-                            | "A3"
-                            | "A4"
-                            | "A5"
-                            | "dag_order"
-                            | "grounding"
-                            | "principal"
-                            | "numeric"
-                            | "limits"
-                    )
-                }) {
+                let Some(id) = id else {
+                    return Err("assertions entries must be IDs or objects with an id".into());
+                };
+                if !matches!(
+                    id,
+                    "A1" | "A2"
+                        | "A3"
+                        | "A4"
+                        | "A5"
+                        | "dag_order"
+                        | "grounding"
+                        | "principal"
+                        | "numeric"
+                        | "limits"
+                ) {
                     return Err(format!("unknown assertion {id:?}"));
                 }
             }
@@ -201,6 +202,24 @@ fn config_from_object(object: &Map<String, Value>) -> Result<Config, String> {
         + usize::from(config.strata.edge_cases);
     if total != 100 {
         return Err("stratification percentages must total 100".into());
+    }
+    if config.retention_days == 0 {
+        return Err("retention_days must be greater than zero".into());
+    }
+    if config.cap == 0 {
+        return Err("cap must be greater than zero".into());
+    }
+    if config.implicit_failure_retry_seconds == 0 {
+        return Err("implicit_failure_retry_seconds must be greater than zero".into());
+    }
+    if !(0.0..=1.0).contains(&config.graduation.minimum_pass_rate) {
+        return Err("graduation.minimum_pass_rate must be between zero and one".into());
+    }
+    if !(0.0..=1.0).contains(&config.graduation.minimum_canonical_path_rate) {
+        return Err("graduation.minimum_canonical_path_rate must be between zero and one".into());
+    }
+    if !(0.0..=1.0).contains(&config.graduation.max_sequence_variance) {
+        return Err("graduation.max_sequence_variance must be between zero and one".into());
     }
     Ok(config)
 }
@@ -311,9 +330,6 @@ fn parse_graduation(config: &mut Config, object: &Map<String, Value>) -> Result<
     if object.contains_key("max_sequence_variance")
         && !object.contains_key("minimum_canonical_path_rate")
     {
-        if !(0.0..=1.0).contains(&config.graduation.max_sequence_variance) {
-            return Err("graduation.max_sequence_variance must be between zero and one".into());
-        }
         config.graduation.minimum_canonical_path_rate =
             1.0 - config.graduation.max_sequence_variance;
     }
@@ -798,5 +814,19 @@ window:
         )
         .unwrap_err();
         assert!(error.contains("unknown field window.rolling_dayz"));
+    }
+
+    #[test]
+    fn rejects_malformed_assertions_and_out_of_range_rates() {
+        assert!(
+            parse_simple_yaml("assertions:\n  - {name: A1}\n")
+                .unwrap_err()
+                .contains("assertions entries")
+        );
+        assert!(
+            parse_simple_yaml("graduation:\n  min_pass_rate: 1.1\n")
+                .unwrap_err()
+                .contains("between zero and one")
+        );
     }
 }

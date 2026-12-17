@@ -25,6 +25,9 @@ pub fn parse_value(value: &Value) -> Result<Vec<Run>, String> {
     };
     for run in &mut runs {
         redact_run(run);
+        if crate::store::run_unix_seconds(&run.timestamp).is_none() {
+            return Err(format!("run {:?} has an invalid timestamp", run.id));
+        }
     }
     Ok(runs)
 }
@@ -49,7 +52,12 @@ fn redact_run(run: &mut Run) {
             redact_identifier(principal);
         }
         redact_value(&mut step.input);
+        redact_value(&mut step.input_schema);
         redact_value(&mut step.output);
+        redact_value(&mut step.expected_schema);
+        for grounding in &mut step.expected_grounding {
+            redact_identifier(grounding);
+        }
     }
     for correction in &mut run.corrections {
         redact_inline_text(&mut correction.message);
@@ -104,6 +112,25 @@ fn otlp_runs(value: &Value) -> Result<Vec<Run>, String> {
                     signals: Vec::new(),
                     ..parsed.clone()
                 });
+                if trace.intent.is_none() {
+                    trace.intent.clone_from(&parsed.intent);
+                }
+                if trace.user_input.is_null() && !parsed.user_input.is_null() {
+                    trace.user_input.clone_from(&parsed.user_input);
+                }
+                if trace
+                    .timestamp
+                    .parse::<u64>()
+                    .ok()
+                    .zip(parsed.timestamp.parse::<u64>().ok())
+                    .is_some_and(|(current, candidate)| candidate < current)
+                {
+                    trace.timestamp.clone_from(&parsed.timestamp);
+                }
+                trace.edge |= parsed.edge;
+                trace.authorization_violations = trace
+                    .authorization_violations
+                    .saturating_add(parsed.authorization_violations);
                 trace.steps.extend(parsed.steps);
                 trace.corrections.extend(parsed.corrections);
                 trace.signals.extend(parsed.signals);
@@ -120,6 +147,7 @@ fn otlp_runs(value: &Value) -> Result<Vec<Run>, String> {
         add_reprompt_signals(run, markers);
     }
     for run in runs.values_mut() {
+        run.steps.sort_by_key(|step| step.sequence);
         sort_signals(run);
     }
     Ok(runs.into_values().collect())
@@ -172,7 +200,7 @@ fn otel_span(span: &Value, resource_attributes: &Value) -> Result<ParsedSpan, St
         "unset" | "0" | "" => "unset".into(),
         _ => status,
     };
-    let timestamp = text(span, "startTimeUnixNano").unwrap_or_default();
+    let timestamp = scalar_text(span, "startTimeUnixNano").unwrap_or_default();
     let duration_nanos = span
         .get("endTimeUnixNano")
         .and_then(json_u64)
@@ -187,7 +215,9 @@ fn otel_span(span: &Value, resource_attributes: &Value) -> Result<ParsedSpan, St
         name: text(span, "name").unwrap_or_default(),
         tool,
         parent: text(span, "parentSpanId").filter(|value| !value.is_empty()),
-        principal: attr_string(&attributes, "enduser.id").unwrap_or_default(),
+        principal: attr_string(&attributes, "enduser.id")
+            .or_else(|| attr_string(&attributes, "user.id"))
+            .unwrap_or_default(),
         input: attr_json(&attributes, "gen_ai.input.messages"),
         output: attr_json(&attributes, "gen_ai.output.messages"),
         expected_schema: attributes
@@ -197,8 +227,13 @@ fn otel_span(span: &Value, resource_attributes: &Value) -> Result<ParsedSpan, St
         sequence: attr_u64(&attributes, "eval.sequence").unwrap_or(0),
         latency_ms: duration_nanos / 1_000_000,
         retries: attr_u64(&attributes, "retry.count").unwrap_or(0),
-        http_status: attr_u64(&attributes, "http.response.status_code").map(|n| n as u16),
+        http_status: attr_u64(&attributes, "http.response.status_code")
+            .and_then(|value| u16::try_from(value).ok()),
         aborted: status.contains("abort") || matches!(status.as_str(), "error" | "2"),
+        tokens: attr_u64(&attributes, "gen_ai.usage.input_tokens")
+            .unwrap_or(0)
+            .saturating_add(attr_u64(&attributes, "gen_ai.usage.output_tokens").unwrap_or(0)),
+        cost: attr_f64(&attributes, "gen_ai.usage.cost").unwrap_or(0.0),
         ..Step::default()
     };
     let mut correction = Vec::new();
@@ -260,7 +295,7 @@ fn otel_span(span: &Value, resource_attributes: &Value) -> Result<ParsedSpan, St
             kind: "otlp".into(),
             status,
             intent: attr_string(&attributes, "gen_ai.agent.intent"),
-            edge: attr_string(&attributes, "eval.edge").is_some_and(|value| value == "true"),
+            edge: attr_bool(&attributes, "eval.edge").unwrap_or(false),
             user_input: attr_json(&attributes, "gen_ai.input.messages"),
             steps: vec![step],
             corrections: correction,
@@ -285,31 +320,45 @@ fn attributes(raw: Option<&Value>) -> Value {
         let Some(any) = entry.get("value") else {
             continue;
         };
-        let value = any
-            .get("stringValue")
-            .cloned()
-            .or_else(|| {
-                any.get("intValue").and_then(|value| {
-                    value
-                        .as_str()
-                        .and_then(|text| text.parse::<i64>().ok())
-                        .map(|number| Value::Number(number.into()))
-                        .or_else(|| value.as_i64().map(|number| Value::Number(number.into())))
-                })
-            })
-            .or_else(|| {
-                any.get("doubleValue").and_then(|value| {
-                    value
-                        .as_f64()
-                        .and_then(serde_json::Number::from_f64)
-                        .map(Value::Number)
-                })
-            })
-            .or_else(|| any.get("boolValue").cloned())
-            .unwrap_or_else(|| json!(any.to_string()));
-        result.insert(key.into(), value);
+        result.insert(key.into(), any_value(any).unwrap_or(Value::Null));
     }
     Value::Object(result)
+}
+
+fn any_value(value: &Value) -> Option<Value> {
+    value
+        .get("stringValue")
+        .cloned()
+        .or_else(|| {
+            value.get("intValue").and_then(|item| {
+                item.as_str()
+                    .and_then(|text| text.parse::<i64>().ok())
+                    .map(|number| Value::Number(number.into()))
+                    .or_else(|| item.as_i64().map(|number| Value::Number(number.into())))
+            })
+        })
+        .or_else(|| {
+            value.get("doubleValue").and_then(|item| {
+                item.as_f64()
+                    .and_then(serde_json::Number::from_f64)
+                    .map(Value::Number)
+            })
+        })
+        .or_else(|| value.get("boolValue").cloned())
+        .or_else(|| value.get("bytesValue").cloned())
+        .or_else(|| {
+            value
+                .get("arrayValue")
+                .and_then(|item| item.get("values"))
+                .and_then(Value::as_array)
+                .map(|items| Value::Array(items.iter().filter_map(any_value).collect()))
+        })
+        .or_else(|| {
+            value
+                .get("kvlistValue")
+                .and_then(|item| item.get("values"))
+                .map(|values| attributes(Some(values)))
+        })
 }
 
 fn text(value: &Value, key: &str) -> Option<String> {
@@ -317,6 +366,14 @@ fn text(value: &Value, key: &str) -> Option<String> {
         .get(key)
         .and_then(Value::as_str)
         .map(ToOwned::to_owned)
+}
+
+fn scalar_text(value: &Value, key: &str) -> Option<String> {
+    value.get(key).and_then(|item| {
+        item.as_str()
+            .map(ToOwned::to_owned)
+            .or_else(|| item.as_u64().map(|number| number.to_string()))
+    })
 }
 
 fn json_u64(value: &Value) -> Option<u64> {
@@ -332,6 +389,19 @@ fn attr_string(attributes: &Value, key: &str) -> Option<String> {
 
 fn attr_u64(attributes: &Value, key: &str) -> Option<u64> {
     attributes.get(key).and_then(Value::as_u64)
+}
+
+fn attr_f64(attributes: &Value, key: &str) -> Option<f64> {
+    attributes.get(key).and_then(Value::as_f64)
+}
+
+fn attr_bool(attributes: &Value, key: &str) -> Option<bool> {
+    attributes.get(key).and_then(Value::as_bool).or_else(|| {
+        attributes
+            .get(key)
+            .and_then(Value::as_str)
+            .and_then(|value| value.parse().ok())
+    })
 }
 
 fn attr_json(attributes: &Value, key: &str) -> Value {
@@ -409,8 +479,8 @@ fn collect_event_signals_and_prompts(
         .flatten()
     {
         let name = text(event, "name").unwrap_or_default();
-        let timestamp = text(event, "timeUnixNano")
-            .or_else(|| text(span, "startTimeUnixNano"))
+        let timestamp = scalar_text(event, "timeUnixNano")
+            .or_else(|| scalar_text(span, "startTimeUnixNano"))
             .unwrap_or_default();
         let event_attributes = attributes(event.get("attributes"));
         let evidence = json!({"name": name, "attributes": event_attributes});
@@ -746,5 +816,40 @@ mod tests {
                 .any(|signal| signal.kind == "thumbs_down")
         );
         assert!(run.signals.iter().any(|signal| signal.kind == "error"));
+    }
+
+    #[test]
+    fn parses_otlp_any_values_numbers_and_sorted_steps() {
+        let input = json!({"resourceSpans":[{"scopeSpans":[{"spans":[
+            {
+                "traceId":"trace-values","spanId":"later","name":"later",
+                "startTimeUnixNano":2_000_000_000u64,"endTimeUnixNano":3_000_000_000u64,
+                "attributes":[
+                    {"key":"eval.sequence","value":{"intValue":"2"}},
+                    {"key":"gen_ai.usage.input_tokens","value":{"intValue":"3"}},
+                    {"key":"gen_ai.usage.output_tokens","value":{"intValue":"4"}},
+                    {"key":"metadata","value":{"kvlistValue":{"values":[
+                        {"key":"tags","value":{"arrayValue":{"values":[
+                            {"stringValue":"a"}
+                        ]}}}
+                    ]}}}
+                ]
+            },
+            {
+                "traceId":"trace-values","spanId":"earlier","name":"earlier",
+                "startTimeUnixNano":1000000000,"endTimeUnixNano":1500000000,
+                "attributes":[{"key":"eval.sequence","value":{"intValue":"1"}}]
+            }
+        ]}]}]});
+        let run = parse_value(&input).unwrap().remove(0);
+        assert_eq!(run.steps[0].name, "earlier");
+        assert_eq!(run.steps[1].tokens, 7);
+        assert_eq!(run.attributes["metadata"]["tags"][0], "a");
+    }
+
+    #[test]
+    fn rejects_invalid_native_timestamps_instead_of_purging_silently() {
+        let error = parse_value(&json!({"id":"bad-time","timestamp":"not-a-time"})).unwrap_err();
+        assert!(error.contains("invalid timestamp"));
     }
 }

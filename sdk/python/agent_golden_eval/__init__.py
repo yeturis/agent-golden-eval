@@ -21,7 +21,12 @@ class GoldenEval:
         )
         return completed.stdout
 
-    def evaluate(self, store: str | Path, kit: str | Path | None = None, judge_command: str | Path | None = None) -> list[Any]:
+    def evaluate(
+        self,
+        store: str | Path,
+        kit: str | Path | None = None,
+        judge_command: str | Path | None = None,
+    ) -> list[Any]:
         args = ["evaluate", "--store", str(store)]
         if kit is not None:
             args.extend(["--kit", str(kit)])
@@ -48,26 +53,60 @@ class GoldenEval:
     def health(self, url: str = "http://127.0.0.1:4318/health") -> dict[str, Any]:
         return json.loads(self._run("health", "--url", url))
 
-    def ingest(self, input_file: str | Path, store: str | Path) -> str:
-        return self._run("ingest", "--input", str(input_file), "--store", str(store))
+    def ingest(
+        self,
+        input_file: str | Path,
+        store: str | Path,
+        kit: str | Path | None = None,
+    ) -> str:
+        args = ["ingest", "--input", str(input_file), "--store", str(store)]
+        if kit is not None:
+            args.extend(["--kit", str(kit)])
+        return self._run(*args)
 
-    def bundle(self, store: str | Path) -> dict[str, Any]:
-        return json.loads(self._run("bundle", "--store", str(store)))
+    def bundle(self, store: str | Path, kit: str | Path | None = None) -> dict[str, Any]:
+        args = ["bundle", "--store", str(store)]
+        if kit is not None:
+            args.extend(["--kit", str(kit)])
+        return json.loads(self._run(*args))
 
-    def cluster(self, store: str | Path) -> list[Any]:
-        return json.loads(self._run("cluster", "--store", str(store)))
+    def cluster(self, store: str | Path, kit: str | Path | None = None) -> list[Any]:
+        args = ["cluster", "--store", str(store)]
+        if kit is not None:
+            args.extend(["--kit", str(kit)])
+        return json.loads(self._run(*args))
 
-    def snapshot(self, store: str | Path) -> str:
-        return self._run("snapshot", "--store", str(store))
+    def snapshot(self, store: str | Path, kit: str | Path | None = None) -> str:
+        args = ["snapshot", "--store", str(store)]
+        if kit is not None:
+            args.extend(["--kit", str(kit)])
+        return self._run(*args)
 
-    def daily(self, store: str | Path) -> dict[str, Any]:
-        return json.loads(self._run("daily", "--store", str(store)))
+    def daily(self, store: str | Path, kit: str | Path | None = None) -> dict[str, Any]:
+        args = ["daily", "--store", str(store)]
+        if kit is not None:
+            args.extend(["--kit", str(kit)])
+        return json.loads(self._run(*args))
 
-    def graduate(self, store: str | Path) -> dict[str, Any]:
-        return json.loads(self._run("graduate", "--store", str(store)))
+    def graduate(self, store: str | Path, kit: str | Path | None = None) -> dict[str, Any]:
+        args = ["graduate", "--store", str(store)]
+        if kit is not None:
+            args.extend(["--kit", str(kit)])
+        return json.loads(self._run(*args))
 
-    def export_dag(self, store: str | Path) -> str:
-        return self._run("export-dag", "--store", str(store))
+    def export_dag(self, store: str | Path, kit: str | Path | None = None) -> str:
+        args = ["export-dag", "--store", str(store)]
+        if kit is not None:
+            args.extend(["--kit", str(kit)])
+        return self._run(*args)
+
+    def purge(self, store: str | Path, before_days: int = 30) -> str:
+        return self._run(
+            "purge", "--store", str(store), "--before-days", str(before_days)
+        )
+
+    def benchmark(self, cases: int = 500) -> dict[str, Any]:
+        return json.loads(self._run("benchmark", "--cases", str(cases)))
 
 
 __all__ = ["GoldenEval"]

@@ -35,32 +35,54 @@ class GoldenEval {
     return JSON.parse(this.run("health", "--url", url));
   }
 
-  ingest(input, store) {
-    return this.run("ingest", "--input", input, "--store", store);
+  ingest(input, store, kit) {
+    const args = ["ingest", "--input", input, "--store", store];
+    if (kit !== undefined) args.push("--kit", kit);
+    return this.run(...args);
   }
 
-  bundle(store) {
-    return JSON.parse(this.run("bundle", "--store", store));
+  bundle(store, kit) {
+    const args = ["bundle", "--store", store];
+    if (kit !== undefined) args.push("--kit", kit);
+    return JSON.parse(this.run(...args));
   }
 
-  cluster(store) {
-    return JSON.parse(this.run("cluster", "--store", store));
+  cluster(store, kit) {
+    const args = ["cluster", "--store", store];
+    if (kit !== undefined) args.push("--kit", kit);
+    return JSON.parse(this.run(...args));
   }
 
-  snapshot(store) {
-    return this.run("snapshot", "--store", store);
+  snapshot(store, kit) {
+    const args = ["snapshot", "--store", store];
+    if (kit !== undefined) args.push("--kit", kit);
+    return this.run(...args);
   }
 
-  daily(store) {
-    return JSON.parse(this.run("daily", "--store", store));
+  daily(store, kit) {
+    const args = ["daily", "--store", store];
+    if (kit !== undefined) args.push("--kit", kit);
+    return JSON.parse(this.run(...args));
   }
 
-  graduate(store) {
-    return JSON.parse(this.run("graduate", "--store", store));
+  graduate(store, kit) {
+    const args = ["graduate", "--store", store];
+    if (kit !== undefined) args.push("--kit", kit);
+    return JSON.parse(this.run(...args));
   }
 
-  exportDag(store) {
-    return this.run("export-dag", "--store", store);
+  exportDag(store, kit) {
+    const args = ["export-dag", "--store", store];
+    if (kit !== undefined) args.push("--kit", kit);
+    return this.run(...args);
+  }
+
+  purge(store, beforeDays = 30) {
+    return this.run("purge", "--store", store, "--before-days", String(beforeDays));
+  }
+
+  benchmark(cases = 500) {
+    return JSON.parse(this.run("benchmark", "--cases", String(cases)));
   }
 }
 
