@@ -1,0 +1,20 @@
+{
+  "resourceSpans": [{
+    "scopeSpans": [{
+      "spans": [{
+        "traceId": "fixture-otlp-trace",
+        "spanId": "fixture-otlp-span",
+        "name": "pinned_lookup",
+        "startTimeUnixNano": "1700000000000000000",
+        "endTimeUnixNano": "1700000000015000000",
+        "status": {"code": "OK"},
+        "attributes": [
+          {"key": "gen_ai.tool.name", "value": {"stringValue": "pinned_lookup"}},
+          {"key": "gen_ai.input.messages", "value": {"stringValue": "[{\"role\":\"user\",\"content\":\"lookup\"}]"}},
+          {"key": "gen_ai.output.messages", "value": {"stringValue": "{\"result\":\"pinned-result\"}"}},
+          {"key": "enduser.id", "value": {"stringValue": "fixture-user"}}
+        ]
+      }]
+    }]
+  }]
+}

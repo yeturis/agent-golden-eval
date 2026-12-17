@@ -1,0 +1,26 @@
+kit_version: 1.0
+agent_id: sales-order-rescue-agent
+window:
+  rolling_days: 30
+  max_golden_cases: 1000
+stratification:
+  happy_paths: 0.4
+  failures_and_corrections: 0.4
+  edge_cases: 0.2
+ingestion:
+  source: otel-genai-collector
+  pii_redaction: true
+  implicit_failure_retry_seconds: 60
+assertions:
+  tier1_deterministic:
+    - A1
+    - A2
+    - A3
+    - A4
+    - A5
+graduation:
+  min_30d_runs: 500
+  min_pass_rate: 0.98
+  max_sequence_variance: 0.05
+  output_format: dag-yaml
+tier2_budget: 100

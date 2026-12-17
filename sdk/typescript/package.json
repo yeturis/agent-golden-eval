@@ -1,0 +1,11 @@
+{
+  "name": "agent-golden-eval",
+  "version": "0.1.0",
+  "description": "TypeScript/JavaScript CLI wrapper for agent-golden-eval",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  }
+}

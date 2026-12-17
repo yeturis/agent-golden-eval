@@ -1,0 +1,50 @@
+{
+  "id": "valid-001",
+  "timestamp": "2030-01-01T00:00:00Z",
+  "kind": "fixture",
+  "status": "ok",
+  "steps": [
+    {
+      "name": "plan",
+      "tool": "pinned_planner",
+      "sequence": 0,
+      "principal": "alice@example.invalid",
+      "input": {"request": "calculate invoice"},
+      "input_schema": {"type":"object","properties":{"request":{"type":"string"}},"required":["request"]},
+      "output": {"intent": "invoice", "source": "fixture-ledger"},
+      "expected_schema": {"intent": "string", "source": "string"},
+      "expected_grounding": ["fixture-ledger"],
+      "expected_principals": ["alice@example.invalid"],
+      "cost": 0.01,
+      "latency_ms": 12
+    },
+    {
+      "name": "calculate",
+      "tool": "pinned_calculator",
+      "parent": "plan",
+      "sequence": 1,
+      "principal": "alice@example.invalid",
+      "input": {"subtotal": 100, "tax_rate": 0.2},
+      "input_schema": {"type":"object","properties":{"subtotal":{"type":"number"},"tax_rate":{"type":"number"}},"required":["subtotal","tax_rate"]},
+      "output": {"result": 120, "fixture": "calculator-v1"},
+      "expected_schema": {"result": "number", "fixture": "string"},
+      "expected_grounding": ["calculator-v1"],
+      "expected_principals": ["alice@example.invalid"],
+      "numeric_expected": 120,
+      "numeric_tolerance": 0.001,
+      "cost": 0.02,
+      "latency_ms": 8
+    }
+  ],
+  "corrections": [],
+  "attributes": {"deployment.environment": "fixture"},
+  "expected": {"total": 120},
+  "actual": {"total": 120},
+  "metrics": {
+    "step_limit": 2,
+    "cost_limit": 0.1,
+    "latency_limit_ms": 1000
+  },
+  "authorization_violations": 0,
+  "canonical": true
+}
