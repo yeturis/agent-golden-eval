@@ -38,7 +38,7 @@
   "config": {
     "kit": "eval-kit.yaml",
     "store": ".golden-store",
-    "listen": "127.0.0.1:4318",
+    "listen": "localhost:4318",
     "traces_path": "/v1/traces",
     "health_path": "/health"
   },

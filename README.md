@@ -29,7 +29,7 @@ Start the local collector:
 ```powershell
 $env:AGENT_GOLDEN_EVAL_STORE = ".golden-store"
 $env:AGENT_GOLDEN_EVAL_KIT = "eval-kit.yaml"
-$env:AGENT_GOLDEN_EVAL_ADDR = "127.0.0.1:4318"
+$env:AGENT_GOLDEN_EVAL_ADDR = "localhost:4318"
 target\release\agent-golden-eval serve
 target\release\agent-golden-eval health
 ```
@@ -42,9 +42,9 @@ Point any OpenTelemetry-instrumented agent at it:
 ```powershell
 $env:OTEL_SERVICE_NAME = "my-agent"
 $env:OTEL_EXPORTER_OTLP_PROTOCOL = "http/json"
-$env:OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:4318"
+$env:OTEL_EXPORTER_OTLP_ENDPOINT = "http://localhost:4318"
 # Or use a complete endpoint:
-$env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT = "http://127.0.0.1:4318/v1/traces"
+$env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT = "http://localhost:4318/v1/traces"
 ```
 
 Use the traces-specific variable when the exporter must send other OTLP
