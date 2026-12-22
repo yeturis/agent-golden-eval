@@ -1,5 +1,7 @@
 # Agent Golden Eval
 
+Part of [Agent Kit](https://github.com/yeturis/agent-kit), a model-agnostic catalog of independent agent plugins and SDKs.
+
 `agent-golden-eval` is a local OpenTelemetry collector and rolling evaluator for
 any agent using the Rust, Python, or TypeScript framework wrapper. The Rust core
 owns ingestion, redaction, storage, evaluation, clustering, graduation, and
