@@ -7,6 +7,16 @@ any agent using the Rust, Python, or TypeScript framework wrapper. The Rust core
 owns ingestion, redaction, storage, evaluation, clustering, graduation, and
 exports. It does not make hosted calls.
 
+**Turn live agent traces into a rolling evaluation set you can review.** Keep the collector local and the decision to graduate or apply a change explicit.
+
+## Choose it when
+
+- Production traces should become rolling 30-day evaluation cases instead of remaining in a collector with no feedback path.
+- You want deterministic assertions, optional redaction, clustering, and reviewable correction bundles from the same local store.
+- Graduation or patch application must remain explicit. The collector does not make hosted calls or silently approve a change.
+
+Start with `cargo build --release`, then `cargo run --locked -- init --agent-id my-agent` to generate a kit. Pair it with [Agent Eval Gate](https://github.com/yeturis/agent-eval-gate) when a CI gate should evaluate the resulting cases independently.
+
 ## Build
 
 ```powershell
